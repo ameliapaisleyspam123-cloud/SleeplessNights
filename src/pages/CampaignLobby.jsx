@@ -80,13 +80,14 @@ export default function CampaignLobby() {
   const [playerCode, setPlayerCode] = useState(() => makeCode());
   const [message, setMessage] = useState("");
   const [syncStatus, setSyncStatus] = useState(null);
+  const recoveryRequested = new URLSearchParams(window.location.search).get("reset") === "1";
 
   const load = async () => {
     const [me, allCampaigns] = await Promise.all([appClient.auth.me().catch(() => null), appClient.entities.Campaign.list("-created_date", 100)]);
     setSyncStatus(appClient.system.getSyncStatus());
     setUser(me);
     setCampaigns(allCampaigns);
-    if (me) {
+    if (me && !recoveryRequested) {
       setEmail(me.email || "");
       setDisplayName(me.display_name || me.full_name || "Player");
       setAccountMode("signed-in");
@@ -94,11 +95,13 @@ export default function CampaignLobby() {
   };
 
   useEffect(() => {
+    if (recoveryRequested) {
+      setAccountMode("reset");
+      return;
+    }
     const remembered = appClient.auth.rememberedAccount();
     if (remembered) {
       setEmail(remembered.email || "");
-      setPassword(remembered.password || "");
-      setConfirmPassword(remembered.password || "");
       setDisplayName(remembered.display_name || remembered.email || "Player");
       setKeepSignedIn(true);
       setAccountMode("sign-in");
@@ -171,6 +174,37 @@ export default function CampaignLobby() {
       return;
     }
     await handleAccountSubmit(event);
+  };
+
+  const requestPasswordReset = async (event) => {
+    event.preventDefault();
+    setMessage("");
+    try {
+      await appClient.auth.requestPasswordReset(email);
+      setMessage("Check your email for a secure password-reset link.");
+    } catch (error) {
+      setMessage(error.message || "Unable to send a password-reset email.");
+    }
+  };
+
+  const saveRecoveredPassword = async (event) => {
+    event.preventDefault();
+    setMessage("");
+    if (password !== confirmPassword) {
+      setMessage("Passwords need to match.");
+      return;
+    }
+    try {
+      await appClient.auth.updatePassword(password);
+      window.history.replaceState({}, "", "/campaign");
+      setPassword("");
+      setConfirmPassword("");
+      setMessage("Your password has been updated. You are signed in.");
+      await load();
+      setAccountMode("signed-in");
+    } catch (error) {
+      setMessage(error.message || "Unable to update the password.");
+    }
   };
 
   const enterCampaign = async (campaign, role) => {
@@ -270,9 +304,35 @@ export default function CampaignLobby() {
         )}
 
         <section className="mb-10">
-          <div className="text-[11px] uppercase tracking-[0.28em] text-muted-foreground mb-3">Create Account</div>
+          <div className="text-[11px] uppercase tracking-[0.28em] text-muted-foreground mb-3">Secure Account</div>
           <div className="border border-border bg-card/70 rounded-sm p-4 md:p-5">
-            {user ? (
+            {accountMode === "reset" ? (
+              <form onSubmit={saveRecoveredPassword} className="space-y-4">
+                <div>
+                  <div className="text-lg font-semibold text-foreground">Choose a new password</div>
+                  <p className="mt-1 text-sm text-muted-foreground">This secure recovery link verifies your email with Supabase.</p>
+                </div>
+                <Field label="New Password">
+                  <Input type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="At least 8 characters" autoComplete="new-password" />
+                </Field>
+                <Field label="Confirm New Password">
+                  <Input type="password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} placeholder="Repeat your new password" autoComplete="new-password" />
+                </Field>
+                <Button className="w-full h-12 text-base" type="submit">Save New Password</Button>
+              </form>
+            ) : accountMode === "forgot" ? (
+              <form onSubmit={requestPasswordReset} className="space-y-4">
+                <div>
+                  <div className="text-lg font-semibold text-foreground">Reset your password</div>
+                  <p className="mt-1 text-sm text-muted-foreground">We’ll send a secure recovery link to your verified email.</p>
+                </div>
+                <Field label="Email">
+                  <Input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" autoComplete="email" />
+                </Field>
+                <Button className="w-full h-12 text-base" type="submit">Send Recovery Link</Button>
+                <Button className="w-full" type="button" variant="outline" onClick={() => setAccountMode("sign-in")}>Back to Sign In</Button>
+              </form>
+            ) : user ? (
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="min-w-0">
                   <div className="text-lg font-semibold text-foreground truncate">{user.display_name || user.full_name || "Adventurer"}</div>
@@ -321,9 +381,15 @@ export default function CampaignLobby() {
                   {accountMode === "create" ? <UserPlus className="w-5 h-5" /> : <LogIn className="w-5 h-5" />}
                   {accountMode === "create" ? "Create Account" : "Sign In"}
                 </Button>
+                {accountMode === "sign-in" && (
+                  <button type="button" onClick={() => setAccountMode("forgot")} className="w-full text-sm text-accent hover:text-foreground">
+                    Forgot your password?
+                  </button>
+                )}
               </form>
             )}
           </div>
+          {message && <div className="mt-4 border border-border bg-secondary/50 rounded-sm p-3 text-sm text-muted-foreground">{message}</div>}
         </section>
 
         {user && (
@@ -416,7 +482,6 @@ export default function CampaignLobby() {
           </>
         )}
 
-        {message && <div className="mt-5 border border-border bg-secondary/50 rounded-sm p-3 text-sm text-muted-foreground">{message}</div>}
       </div>
     </main>
   );

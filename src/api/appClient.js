@@ -6,6 +6,7 @@ const SESSION_KEY = "sleepless_nights_user_v1";
 const REMEMBER_KEY = "sleepless_nights_remembered_account_v1";
 const SUPABASE_TABLE = "app_records";
 const SUPABASE_ASSET_BUCKET = "campaign-assets";
+const SHARED_DATA_SYNC_ENABLED = true;
 const STORE_CACHE_TTL_MS = 30000;
 const ENTITY_QUERY_CACHE_TTL_MS = 15000;
 const GLOBAL_ADMIN_EMAIL = "ameliapaisleyspam123@gmail.com";
@@ -37,7 +38,9 @@ const entityQueryCache = new Map();
 let syncStatus = {
   configured: supabaseConfigStatus.configured,
   connected: false,
-  message: supabaseConfigStatus.configured ? "Checking shared storage..." : "Supabase is not configured for this build.",
+  message: supabaseConfigStatus.configured
+    ? "Shared storage is temporarily disabled while secure access is being upgraded."
+    : "Supabase is not configured for this build.",
 };
 
 function emptyStore() {
@@ -172,11 +175,12 @@ function dedupeUsers(users = []) {
     const email = normalizeEmail(user.email);
     const existing = byEmail.get(email);
     const next = existing ? newerRecord(existing, user) : user;
+    const { password: _legacyPassword, ...safeUser } = next;
     byEmail.set(email, {
-      ...next,
+      ...safeUser,
       email,
-      display_name: next.display_name || next.full_name || email,
-      full_name: next.full_name || next.display_name || email,
+      display_name: safeUser.display_name || safeUser.full_name || email,
+      full_name: safeUser.full_name || safeUser.display_name || email,
     });
   }
 
@@ -225,13 +229,15 @@ function mergeStores(remoteStore, localStore) {
 
 async function readStoreAsync() {
   startRealtimeSync();
-  if (!supabase) {
+  if (!supabase || !SHARED_DATA_SYNC_ENABLED) {
     syncStatus = {
-      configured: false,
+      configured: supabaseConfigStatus.configured,
       connected: false,
-      message: supabaseConfigStatus.hasUrl
-        ? "Supabase key is missing from the deployed app."
-        : "Supabase URL is missing from the deployed app.",
+      message: supabaseConfigStatus.configured
+        ? "Shared storage is temporarily disabled while secure access is being upgraded."
+        : supabaseConfigStatus.hasUrl
+          ? "Supabase key is missing from the deployed app."
+          : "Supabase URL is missing from the deployed app.",
     };
     return readStore();
   }
@@ -240,7 +246,7 @@ async function readStoreAsync() {
   if (storeReadPromise) return storeReadPromise;
 
   storeReadPromise = (async () => {
-    const { data, error } = await supabase.from(SUPABASE_TABLE).select("entity,data");
+    const { data, error } = await supabase.rpc("get_my_app_records");
     if (error) {
       console.warn("Supabase read failed; falling back to browser storage.", error);
       syncStatus = {
@@ -341,58 +347,32 @@ function ensureGlobalAdmin(store) {
 }
 
 function startRealtimeSync() {
-  if (!supabase || realtimeChannel) return;
-  realtimeChannel = supabase
-    .channel("app-records-sync")
-    .on(
-      "postgres_changes",
-      { event: "*", schema: "public", table: SUPABASE_TABLE },
-      (payload) => {
-        invalidateRemoteCache();
-        const row = payload.new || payload.old;
-        if (row?.entity && ENTITY_NAMES.includes(row.entity)) {
-          const remoteEventType = payload.eventType?.toLowerCase?.();
-          const type = remoteEventType === "insert" ? "create" : remoteEventType || "remote";
-          notify(row.entity, { type, data: row.data || { id: row.record_id } });
-        }
-      },
-    )
-    .subscribe((status) => {
-      if (status === "SUBSCRIBED") {
-        syncStatus = { configured: true, connected: true, message: "Shared storage connected." };
-      } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-        syncStatus = { configured: true, connected: false, message: "Live updates are reconnecting." };
-      }
-    });
+  // Direct table subscriptions stay disabled because clients have no table
+  // privileges. Authorized reads are refreshed through the secure RPC gateway.
+  return;
 }
 
 async function writeStoreAsync(store) {
   const normalized = normalizeStore(store);
   writeStore(normalized);
   setCachedStore(normalized);
-  if (!supabase) return normalized;
+  if (!supabase || !SHARED_DATA_SYNC_ENABLED) return normalized;
 
   try {
     const rows = ENTITY_NAMES.flatMap((entity) =>
       (normalized[entity] || []).map((record) => ({
-        id: recordKey(entity, record.id),
         entity,
-        record_id: record.id,
-        data: record,
-        created_date: record.created_date || now(),
-        updated_date: record.updated_date || now(),
+        record,
       })),
     );
 
     if (rows.length === 0) return normalized;
-    const { error } = await supabase.from(SUPABASE_TABLE).upsert(rows, { onConflict: "id" });
-    if (error) {
-      syncStatus = {
-        configured: true,
-        connected: false,
-        message: `Shared storage write failed: ${error.message || "unknown Supabase error"}`,
-      };
-      console.warn("Supabase writeStoreAsync failed; continuing with local storage only:", error);
+    for (const row of rows) {
+      const { error } = await supabase.rpc("upsert_my_app_record", {
+        p_entity: row.entity,
+        p_record: row.record,
+      });
+      if (error) throw error;
     }
   } catch (err) {
     syncStatus = {
@@ -406,15 +386,8 @@ async function writeStoreAsync(store) {
 }
 
 async function clearRemoteStore() {
-  if (!supabase) return;
-  try {
-    const { error } = await supabase.from(SUPABASE_TABLE).delete().neq("id", "");
-    if (error) {
-      console.warn("Supabase clearRemoteStore failed:", error);
-    }
-  } catch (err) {
-    console.warn("Supabase clearRemoteStore threw error:", err);
-  }
+  // Bulk deletion is intentionally unavailable through the secure client API.
+  return;
 }
 
 async function upsertRemoteRecord(entity, record) {
@@ -426,19 +399,12 @@ async function upsertRemoteRecord(entity, record) {
     current[entity] = index === -1 ? [...records, record] : records.map((item) => (item.id === record.id ? record : item));
     setCachedStore(current);
   }
-  if (!supabase) return;
+  if (!supabase || !SHARED_DATA_SYNC_ENABLED) return;
   try {
-    const { error } = await supabase.from(SUPABASE_TABLE).upsert(
-      {
-        id: recordKey(entity, record.id),
-        entity,
-        record_id: record.id,
-        data: record,
-        created_date: record.created_date || now(),
-        updated_date: record.updated_date || now(),
-      },
-      { onConflict: "id" },
-    );
+    const { error } = await supabase.rpc("upsert_my_app_record", {
+      p_entity: entity,
+      p_record: record,
+    });
     if (error) {
       console.warn("Supabase upsert for", entity, "failed; continuing with local storage only:", error);
     }
@@ -454,9 +420,12 @@ async function deleteRemoteRecord(entity, recordId) {
     current[entity] = (current[entity] || []).filter((record) => record.id !== recordId);
     setCachedStore(current);
   }
-  if (!supabase) return;
+  if (!supabase || !SHARED_DATA_SYNC_ENABLED) return;
   try {
-    const { error } = await supabase.from(SUPABASE_TABLE).delete().eq("id", recordKey(entity, recordId));
+    const { error } = await supabase.rpc("delete_my_app_record", {
+      p_entity: entity,
+      p_record_id: recordId,
+    });
     if (error) {
       console.warn("Supabase delete failed:", error);
     }
@@ -486,8 +455,25 @@ function currentSession() {
 }
 
 async function currentSessionAsync() {
-  const savedEmail = sessionStorage.getItem(SESSION_KEY) || localStorage.getItem(SESSION_KEY);
+  if (!supabase) return null;
+  const { data, error } = await supabase.auth.getUser();
+  const savedEmail = normalizeEmail(data?.user?.email || "");
+  if (error || !savedEmail) return null;
   if (savedEmail) {
+    let profile = null;
+    try {
+      const response = await supabase.rpc("get_my_app_profile");
+      profile = response.data;
+    } catch {
+      profile = null;
+    }
+    if (profile && typeof profile === "object") {
+      const safeProfile = stripSensitiveUserFields(profile);
+      const store = readStore();
+      store.User = [...(store.User || []).filter((user) => normalizeEmail(user.email) !== savedEmail), safeProfile];
+      writeStore(normalizeStore(store));
+      return safeProfile;
+    }
     const [remoteUser] = (await readRemoteEntity("User", { email: savedEmail }, "-updated_date", 1)) || [];
     if (remoteUser) return remoteUser;
     const store = await readStoreAsync();
@@ -512,7 +498,14 @@ function saveUserSession(email, keepSignedIn = true) {
 function readRememberedAccount() {
   try {
     const remembered = JSON.parse(localStorage.getItem(REMEMBER_KEY) || "null");
-    if (remembered && typeof remembered === "object") return remembered;
+    if (remembered && typeof remembered === "object") {
+      const safeRemembered = {
+        email: normalizeEmail(remembered.email || ""),
+        display_name: remembered.display_name || "",
+      };
+      localStorage.setItem(REMEMBER_KEY, JSON.stringify(safeRemembered));
+      return safeRemembered;
+    }
   } catch {
     return null;
   }
@@ -528,15 +521,9 @@ function saveRememberedAccount(account, keepSignedIn) {
     REMEMBER_KEY,
     JSON.stringify({
       email: normalizeEmail(account.email),
-      password: account.password || "",
       display_name: account.display_name || account.full_name || "",
     }),
   );
-}
-
-function ensurePasswordMatches(user, password) {
-  if (!user.password) return true;
-  return user.password === password;
 }
 
 function sortRecords(records, sort) {
@@ -559,19 +546,25 @@ function entityCacheKey(entity, query, sort, limit) {
 }
 
 async function readRemoteEntity(entity, query = {}, sort = "-created_date", limit = 1000) {
-  if (!supabase) return null;
+  if (!supabase || !SHARED_DATA_SYNC_ENABLED) return null;
   const cacheKey = entityCacheKey(entity, query, sort, limit);
   const cached = entityQueryCache.get(cacheKey);
   if (cached && Date.now() - cached.at < ENTITY_QUERY_CACHE_TTL_MS) return cached.records;
 
   try {
-    let request = supabase.from(SUPABASE_TABLE).select("data").eq("entity", entity);
-    Object.entries(query || {}).forEach(([key, value]) => {
-      if (value !== undefined && value !== null) request = request.eq(`data->>${key}`, String(value));
-    });
-    const { data, error } = await request.limit(Math.max(limit * 3, limit, 100));
+    const { data, error } = await supabase.rpc("get_my_app_records");
     if (error) throw error;
-    const records = sortRecords(dedupeRecords(entity, (data || []).map((row) => row.data).filter(Boolean).filter((record) => matches(record, query))), sort).slice(0, limit);
+    const records = sortRecords(
+      dedupeRecords(
+        entity,
+        (data || [])
+          .filter((row) => row.entity === entity)
+          .map((row) => row.data)
+          .filter(Boolean)
+          .filter((record) => matches(record, query)),
+      ),
+      sort,
+    ).slice(0, limit);
     entityQueryCache.set(cacheKey, { at: Date.now(), records });
     syncStatus = {
       configured: true,
@@ -635,7 +628,7 @@ function entityApi(entity) {
       return record ? (await sanitizeEntityRecords(entity, [record]))[0] || null : null;
     },
     async create(data) {
-      if (supabase) {
+      if (supabase && SHARED_DATA_SYNC_ENABLED) {
         const user = await currentSessionAsync();
         const record = {
           ...data,
@@ -670,7 +663,7 @@ function entityApi(entity) {
       return record;
     },
     async update(recordId, patch) {
-      if (supabase) {
+      if (supabase && SHARED_DATA_SYNC_ENABLED) {
         const [existing] = (await readRemoteEntity(entity, { id: recordId }, "-updated_date", 1)) || [];
         if (!existing) throw new Error(`${entity} record not found`);
         const record = { ...existing, ...patch, updated_date: now() };
@@ -696,7 +689,7 @@ function entityApi(entity) {
       return record;
     },
     async delete(recordId) {
-      if (supabase) {
+      if (supabase && SHARED_DATA_SYNC_ENABLED) {
         await deleteRemoteRecord(entity, recordId);
         const localStore = readStoredStore();
         if (localStore) {
@@ -795,7 +788,7 @@ function cleanFileName(name = "upload") {
 
 async function uploadSharedFile(file, options = {}) {
   const uploadFile = await compressImageFile(file);
-  if (!supabase) return embeddedUploadResult(uploadFile, "local");
+  if (!supabase || !SHARED_DATA_SYNC_ENABLED) return embeddedUploadResult(uploadFile, "local");
 
   const campaignSegment = cleanFileName(options.campaign_id || "shared");
   const path = `${campaignSegment}/${new Date().toISOString().slice(0, 10)}/${id("asset")}-${cleanFileName(uploadFile.name || file.name || "upload")}`;
@@ -898,49 +891,90 @@ export const appClient = {
       const cleanEmail = normalizeEmail(email);
       if (!cleanEmail) throw new Error("Email is required");
       if (!password?.trim()) throw new Error("Password is required");
-      if (findUserByEmail(store, cleanEmail)) throw new Error("An account already exists for this email");
-      const user = {
-        id: stableUserId(cleanEmail),
+      if (!supabase) throw new Error("Secure authentication is not configured for this build");
+      const { data: authData, error: authError } = await supabase.auth.signUp({
         email: cleanEmail,
         password,
+        options: {
+          data: {
+            full_name: full_name || display_name || cleanEmail,
+            display_name: display_name || full_name || cleanEmail,
+          },
+        },
+      });
+      if (authError) throw authError;
+      const existingUser = findUserByEmail(store, cleanEmail);
+      const user = {
+        ...existingUser,
+        id: stableUserId(cleanEmail),
+        email: cleanEmail,
         full_name: full_name || display_name || cleanEmail,
         display_name: display_name || full_name || cleanEmail,
-        role: isGlobalAdminEmail(cleanEmail) ? "admin" : "user",
-        campaign_role: "",
-        created_date: now(),
+        role: isGlobalAdminEmail(cleanEmail) ? "admin" : existingUser?.role || "user",
+        campaign_role: existingUser?.campaign_role || "",
+        created_date: existingUser?.created_date || now(),
         updated_date: now(),
       };
+      store.User = store.User.filter((existing) => normalizeEmail(existing.email) !== cleanEmail);
       store.User.push(user);
       writeStore(store);
-      await upsertRemoteRecord("User", user);
       saveUserSession(cleanEmail, keepSignedIn);
-      saveRememberedAccount({ ...user, password }, keepSignedIn);
+      saveRememberedAccount(user, keepSignedIn);
       notify("User", { type: "create", data: user });
+      if (!authData.session) throw new Error("Check your email to confirm the account, then sign in.");
       return user;
     },
     async login({ email, password = "", full_name, display_name, keepSignedIn = true }) {
       const store = await readStoreAsync();
       const cleanEmail = normalizeEmail(email);
       if (!cleanEmail) throw new Error("Email is required");
+      if (!supabase) throw new Error("Secure authentication is not configured for this build");
+      const { error: authError } = await supabase.auth.signInWithPassword({ email: cleanEmail, password });
+      if (authError) throw new Error("Invalid email or password");
       let user = findUserByEmail(store, cleanEmail);
-      if (!user) throw new Error("No account exists for this email");
-      if (!ensurePasswordMatches(user, password)) throw new Error("Invalid email or password");
+      if (!user) {
+        user = {
+          id: stableUserId(cleanEmail),
+          email: cleanEmail,
+          full_name: full_name || display_name || cleanEmail,
+          display_name: display_name || full_name || cleanEmail,
+          role: isGlobalAdminEmail(cleanEmail) ? "admin" : "user",
+          campaign_role: "",
+          created_date: now(),
+          updated_date: now(),
+        };
+      }
       user = {
         ...user,
         full_name: full_name || user.full_name || display_name || cleanEmail,
         display_name: display_name || full_name || user.display_name || cleanEmail,
-        password: user.password || password || user.password,
         role: isGlobalAdminEmail(cleanEmail) ? "admin" : user.role,
         campaign_role: isGlobalAdminEmail(cleanEmail) && user.campaign_id ? "dm" : user.campaign_role,
         updated_date: now(),
       };
       store.User = store.User.map((existing) => (existing.id === user.id ? user : existing));
+      if (!store.User.some((existing) => existing.id === user.id)) store.User.push(user);
       writeStore(store);
-      await upsertRemoteRecord("User", user);
       saveUserSession(cleanEmail, keepSignedIn);
-      saveRememberedAccount({ ...user, password: password || user.password }, keepSignedIn);
+      saveRememberedAccount(user, keepSignedIn);
       notify("User", { type: "update", data: user });
       return user;
+    },
+    async requestPasswordReset(email) {
+      const cleanEmail = normalizeEmail(email);
+      if (!cleanEmail) throw new Error("Email is required");
+      if (!supabase) throw new Error("Secure authentication is not configured for this build");
+      const redirectTo = `${window.location.origin}/campaign?reset=1`;
+      const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, { redirectTo });
+      if (error) throw error;
+      return true;
+    },
+    async updatePassword(password) {
+      if (!password || password.length < 8) throw new Error("Use at least 8 characters for the new password");
+      if (!supabase) throw new Error("Secure authentication is not configured for this build");
+      const { error } = await supabase.auth.updateUser({ password });
+      if (error) throw error;
+      return true;
     },
     async updateMe(patch) {
       const user = await this.me();
@@ -951,12 +985,18 @@ export const appClient = {
       const cleanEmail = normalizeEmail(email);
       let user = findUserByEmail(store, cleanEmail);
       if (!user) {
-        user = await this.createAccount({
+        user = {
+          id: stableUserId(cleanEmail),
           email: cleanEmail,
-          password: id("password"),
-          display_name,
-          full_name: display_name,
-        });
+          display_name: display_name || cleanEmail,
+          full_name: display_name || cleanEmail,
+          role: isGlobalAdminEmail(cleanEmail) ? "admin" : "user",
+          campaign_role: "",
+          created_date: now(),
+          updated_date: now(),
+        };
+        store.User.push(user);
+        writeStore(store);
       }
       const updated = await entities.User.update(user.id, {
         display_name: display_name || user.display_name,
@@ -976,6 +1016,7 @@ export const appClient = {
       } catch {
         // Best effort only; local sign-out should still continue.
       } finally {
+        if (supabase) await supabase.auth.signOut().catch(() => {});
         sessionStorage.removeItem(SESSION_KEY);
         localStorage.removeItem(SESSION_KEY);
         window.location.assign("/campaign");

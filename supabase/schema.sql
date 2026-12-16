@@ -12,29 +12,35 @@ create unique index if not exists app_records_entity_record_id_idx on public.app
 
 alter table public.app_records enable row level security;
 
-grant usage on schema public to anon, authenticated;
-grant select, insert, update, delete on table public.app_records to anon, authenticated;
+-- app_records contains campaign data and legacy credentials. Keep it private
+-- until access is mediated by authenticated, campaign-scoped server code.
+revoke all privileges on table public.app_records from anon, authenticated;
 
 drop policy if exists "App records are readable" on public.app_records;
-create policy "App records are readable"
-on public.app_records for select
-using (true);
-
 drop policy if exists "App records can be inserted" on public.app_records;
-create policy "App records can be inserted"
-on public.app_records for insert
-with check (true);
-
 drop policy if exists "App records can be updated" on public.app_records;
-create policy "App records can be updated"
-on public.app_records for update
-using (true)
-with check (true);
-
 drop policy if exists "App records can be deleted" on public.app_records;
-create policy "App records can be deleted"
-on public.app_records for delete
-using (true);
+
+-- A verified Supabase Auth user may retrieve only their own legacy profile.
+-- This reconnects an authenticated email to its campaign membership without
+-- granting direct table access or returning the legacy password field.
+create or replace function public.get_my_app_profile()
+returns jsonb
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select records.data - 'password'
+  from public.app_records as records
+  where records.entity = 'User'
+    and lower(records.data->>'email') = lower(coalesce(auth.jwt()->>'email', ''))
+  order by records.updated_date desc
+  limit 1;
+$$;
+
+revoke all on function public.get_my_app_profile() from public, anon;
+grant execute on function public.get_my_app_profile() to authenticated;
 
 do $$
 begin
@@ -49,30 +55,13 @@ begin
   end if;
 end $$;
 
-insert into storage.buckets (id, name, public)
-values ('campaign-assets', 'campaign-assets', true)
-on conflict (id) do update set public = true;
-
 drop policy if exists "Campaign assets are readable" on storage.objects;
-create policy "Campaign assets are readable"
-on storage.objects for select
-using (bucket_id = 'campaign-assets');
-
 drop policy if exists "Campaign assets can be uploaded" on storage.objects;
-create policy "Campaign assets can be uploaded"
-on storage.objects for insert
-with check (bucket_id = 'campaign-assets');
-
 drop policy if exists "Campaign assets can be updated" on storage.objects;
-create policy "Campaign assets can be updated"
-on storage.objects for update
-using (bucket_id = 'campaign-assets')
-with check (bucket_id = 'campaign-assets');
-
 drop policy if exists "Campaign assets can be deleted" on storage.objects;
-create policy "Campaign assets can be deleted"
-on storage.objects for delete
-using (bucket_id = 'campaign-assets');
+
+-- Do not create a public campaign-assets bucket here. A future private bucket
+-- must use signed URLs and campaign-scoped authorization.
 
 with admin_campaign as (
   select
