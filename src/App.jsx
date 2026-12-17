@@ -16,7 +16,7 @@ import InitiativePopout from "@/pages/InitiativePopout";
 import DicePopout from "@/pages/DicePopout";
 import PageNotFound from "@/lib/PageNotFound";
 
-export default function App() {
+function AppRoutes() {
   return (
     <Routes>
       <Route path="/campaign" element={<CampaignLobby />} />
@@ -37,5 +37,22 @@ export default function App() {
       <Route path="/home" element={<Navigate to="/" replace />} />
       <Route path="*" element={<PageNotFound />} />
     </Routes>
+  );
+}
+
+export default function App() {
+  return (
+    <div className="flex h-dvh flex-col">
+      <section
+        aria-label="Website status"
+        className="shrink-0 border-b border-amber-800 bg-amber-100 px-4 py-2 text-center text-sm text-amber-950"
+      >
+        <p className="font-semibold">Website currently unavailable</p>
+        <p>New accounts and password resets are temporarily unavailable while we fix email delivery.</p>
+      </section>
+      <div className="relative min-h-0 flex-1 overflow-auto [transform:translateZ(0)] [&>.h-screen]:h-full [&>.min-h-screen]:min-h-full [&_aside.h-screen]:h-full">
+        <AppRoutes />
+      </div>
+    </div>
   );
 }
