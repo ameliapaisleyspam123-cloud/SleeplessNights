@@ -47,8 +47,8 @@ export default function App() {
         aria-label="Website status"
         className="shrink-0 border-b border-amber-800 bg-amber-100 px-4 py-2 text-center text-sm text-amber-950"
       >
-        <p className="font-semibold">Website currently unavailable</p>
-        <p>New accounts and password resets are temporarily unavailable while we fix email delivery.</p>
+        <p className="font-semibold">Google sign-in is available</p>
+        <p>Sign-up and password-reset emails are temporarily unavailable. Use Google with your existing campaign email.</p>
       </section>
       <div className="relative min-h-0 flex-1 overflow-auto [transform:translateZ(0)] [&>.h-screen]:h-full [&>.min-h-screen]:min-h-full [&_aside.h-screen]:h-full">
         <AppRoutes />
