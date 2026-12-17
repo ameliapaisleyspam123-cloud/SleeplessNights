@@ -45,7 +45,7 @@ export default function App() {
     <div className="flex h-dvh flex-col">
       <section
         aria-label="Website status"
-        className="shrink-0 border-b border-amber-800 bg-amber-100 px-4 py-2 text-center text-sm text-amber-950"
+        className="themed-notice shrink-0 border-b px-4 py-2 text-center text-sm"
       >
         <p className="font-semibold">Google sign-in is available</p>
         <p>Sign-up and password-reset emails are temporarily unavailable. Use Google with your existing campaign email.</p>

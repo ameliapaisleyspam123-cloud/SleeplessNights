@@ -334,12 +334,12 @@ export default function CampaignLobby() {
         </header>
 
         {!user && accountMode !== "reset" && (
-          <div className="mb-6 border border-accent/50 bg-accent/10 rounded-sm p-4 text-foreground">
+          <div className="themed-notice mb-6 rounded-sm border p-4">
             <div className="flex items-start gap-3">
               <Shield className="mt-0.5 h-5 w-5 shrink-0 text-accent" />
               <div className="min-w-0 flex-1">
                 <div className="font-semibold">Use the email already on your campaign</div>
-                <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+                <p className="mt-1 text-sm leading-relaxed">
                   To access an existing campaign with Google, choose the account that matches your campaign email.
                 </p>
                 <div className="mt-3 flex flex-wrap gap-3 text-sm">
@@ -353,9 +353,9 @@ export default function CampaignLobby() {
         )}
 
         {syncStatus && !syncStatus.connected && !syncStatus.requiresSignIn && (
-          <div className="mb-6 border border-destructive/40 bg-destructive/10 rounded-sm p-3 text-sm text-foreground">
+          <div className="themed-notice themed-notice--danger mb-6 rounded-sm border p-3 text-sm" role="status">
             <div className="font-semibold">Shared storage is offline</div>
-            <div className="text-muted-foreground mt-1">{syncStatus.message}</div>
+            <div className="mt-1">{syncStatus.message}</div>
           </div>
         )}
 
@@ -454,7 +454,7 @@ export default function CampaignLobby() {
               </form>
             )}
           </div>
-          {message && <div className="mt-4 border border-border bg-secondary/50 rounded-sm p-3 text-sm text-muted-foreground">{message}</div>}
+          {message && <div className="themed-notice mt-4 rounded-sm border p-3 text-sm" role="status">{message}</div>}
         </section>
 
         {user && (

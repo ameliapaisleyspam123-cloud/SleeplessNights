@@ -70,6 +70,17 @@ select {
   background: linear-gradient(90deg, transparent, hsl(var(--accent) / 0.65), transparent);
 }
 
+.themed-notice {
+  --notice-accent: var(--accent);
+  background: linear-gradient(hsl(var(--notice-accent) / 0.08), hsl(var(--notice-accent) / 0.08)), hsl(var(--card));
+  border-color: hsl(var(--notice-accent) / 0.55);
+  color: hsl(var(--foreground));
+}
+
+.themed-notice--danger {
+  --notice-accent: var(--destructive);
+}
+
 .thin-scroll {
   scrollbar-width: thin;
 }
