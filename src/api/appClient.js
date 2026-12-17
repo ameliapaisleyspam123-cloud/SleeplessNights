@@ -806,6 +806,15 @@ export const appClient = {
       notify("User", { type: "update", data: user });
       return user;
     },
+    async signInWithGoogle() {
+      if (!supabase) throw new Error("Secure authentication is not configured for this build");
+      const redirectTo = new URL("/campaign?google=1", window.location.origin).href;
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: "google",
+        options: { redirectTo, queryParams: { prompt: "select_account" } },
+      });
+      if (error) throw error;
+    },
     async requestPasswordReset(email) {
       const cleanEmail = normalizeEmail(email);
       if (!cleanEmail) throw new Error("Email is required");

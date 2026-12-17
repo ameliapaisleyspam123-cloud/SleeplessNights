@@ -79,6 +79,7 @@ export default function CampaignLobby() {
   const [dmCode, setDmCode] = useState(() => makeCode());
   const [playerCode, setPlayerCode] = useState(() => makeCode());
   const [message, setMessage] = useState("");
+  const [googleSignInPending, setGoogleSignInPending] = useState(false);
   const [syncStatus, setSyncStatus] = useState(null);
   const recoveryRequested = new URLSearchParams(window.location.search).get("reset") === "1";
 
@@ -92,6 +93,7 @@ export default function CampaignLobby() {
       setDisplayName(me.display_name || me.full_name || "Player");
       setAccountMode("signed-in");
     }
+    return me;
   };
 
   useEffect(() => {
@@ -106,7 +108,31 @@ export default function CampaignLobby() {
       setKeepSignedIn(true);
       setAccountMode("sign-in");
     }
-    load();
+    const search = new URLSearchParams(window.location.search);
+    if (search.get("google") !== "1") {
+      load();
+      return;
+    }
+    load()
+      .then((me) => {
+        if (!me) {
+          const status = appClient.system.getSyncStatus();
+          if (status.connected) {
+            setMessage("This Google account has no campaign profile. Choose the Google account with your campaign email or contact your DM.");
+          } else if (status.requiresSignIn) {
+            setMessage("Google sign-in did not complete. Please try again.");
+          }
+        }
+      })
+      .catch(() => setMessage("Unable to load your campaign after Google sign-in. Please try again."))
+      .finally(() => {
+        search.delete("google");
+        search.delete("error");
+        search.delete("error_code");
+        search.delete("error_description");
+        const query = search.toString();
+        window.history.replaceState(window.history.state, "", window.location.pathname + (query ? "?" + query : ""));
+      });
   }, []);
 
   const activeEmail = user?.email || "";
@@ -184,6 +210,17 @@ export default function CampaignLobby() {
       setMessage("Check your email for a secure password-reset link.");
     } catch (error) {
       setMessage(error.message || "Unable to send a password-reset email.");
+    }
+  };
+
+  const signInWithGoogle = async () => {
+    setMessage("");
+    setGoogleSignInPending(true);
+    try {
+      await appClient.auth.signInWithGoogle();
+    } catch (error) {
+      setMessage(error.message || "Unable to start Google sign-in.");
+      setGoogleSignInPending(false);
     }
   };
 
@@ -301,16 +338,13 @@ export default function CampaignLobby() {
             <div className="flex items-start gap-3">
               <Shield className="mt-0.5 h-5 w-5 shrink-0 text-accent" />
               <div className="min-w-0 flex-1">
-                <div className="font-semibold">Please reset your password</div>
+                <div className="font-semibold">Use the email already on your campaign</div>
                 <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
-                  We upgraded account security. Old passwords no longer unlock shared campaigns. Use the same email address so your existing campaign membership can be restored.
+                  To access an existing campaign with Google, choose the account that matches your campaign email.
                 </p>
                 <div className="mt-3 flex flex-wrap gap-3 text-sm">
                   <button type="button" onClick={() => setAccountMode("forgot")} className="font-semibold text-accent hover:text-foreground">
                     Reset password
-                  </button>
-                  <button type="button" onClick={() => setAccountMode("create")} className="text-muted-foreground hover:text-foreground">
-                    First time after the upgrade? Create a secure account
                   </button>
                 </div>
               </div>
@@ -366,6 +400,15 @@ export default function CampaignLobby() {
               </div>
             ) : (
               <form onSubmit={createAccount} className="space-y-4">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="w-full h-12 text-base"
+                  onClick={signInWithGoogle}
+                  disabled={googleSignInPending}
+                >
+                  {googleSignInPending ? "Opening Google…" : "Continue with Google"}
+                </Button>
                 <div className="grid grid-cols-2 border border-border rounded-sm overflow-hidden">
                   <button type="button" onClick={() => setAccountMode("create")} className={`h-11 text-sm font-semibold transition-colors ${accountMode === "create" ? "bg-primary text-primary-foreground" : "bg-background/35 text-muted-foreground hover:text-foreground"}`}>
                     Create
