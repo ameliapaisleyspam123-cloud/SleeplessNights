@@ -779,7 +779,10 @@ export const appClient = {
       if (!cleanEmail) throw new Error("Email is required");
       if (!supabase) throw new Error("Secure authentication is not configured for this build");
       const { error: authError } = await supabase.auth.signInWithPassword({ email: cleanEmail, password });
-      if (authError) throw new Error("Invalid email or password");
+      if (authError?.code === "invalid_credentials" || authError?.code === "email_not_confirmed") {
+        throw new Error("Password sign-in couldn’t verify this account. Try Continue with Google using your campaign email.");
+      }
+      if (authError) throw authError;
       let user = findUserByEmail(await readCampaignSnapshot(), cleanEmail);
       if (!user) {
         user = {
@@ -805,6 +808,15 @@ export const appClient = {
       saveRememberedAccount(user, keepSignedIn);
       notify("User", { type: "update", data: user });
       return user;
+    },
+    async signInWithGoogle() {
+      if (!supabase) throw new Error("Secure authentication is not configured for this build");
+      const redirectTo = new URL("/campaign?google=1", window.location.origin).href;
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: "google",
+        options: { redirectTo, queryParams: { prompt: "select_account" } },
+      });
+      if (error) throw error;
     },
     async requestPasswordReset(email) {
       const cleanEmail = normalizeEmail(email);
