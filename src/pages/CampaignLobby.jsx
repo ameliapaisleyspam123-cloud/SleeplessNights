@@ -296,7 +296,29 @@ export default function CampaignLobby() {
           <p className="text-muted-foreground text-lg mt-2">Your D&D campaign hub</p>
         </header>
 
-        {syncStatus && !syncStatus.connected && (
+        {!user && accountMode !== "reset" && (
+          <div className="mb-6 border border-accent/50 bg-accent/10 rounded-sm p-4 text-foreground">
+            <div className="flex items-start gap-3">
+              <Shield className="mt-0.5 h-5 w-5 shrink-0 text-accent" />
+              <div className="min-w-0 flex-1">
+                <div className="font-semibold">Please reset your password</div>
+                <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+                  We upgraded account security. Old passwords no longer unlock shared campaigns. Use the same email address so your existing campaign membership can be restored.
+                </p>
+                <div className="mt-3 flex flex-wrap gap-3 text-sm">
+                  <button type="button" onClick={() => setAccountMode("forgot")} className="font-semibold text-accent hover:text-foreground">
+                    Reset password
+                  </button>
+                  <button type="button" onClick={() => setAccountMode("create")} className="text-muted-foreground hover:text-foreground">
+                    First time after the upgrade? Create a secure account
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {syncStatus && !syncStatus.connected && !syncStatus.requiresSignIn && (
           <div className="mb-6 border border-destructive/40 bg-destructive/10 rounded-sm p-3 text-sm text-foreground">
             <div className="font-semibold">Shared storage is offline</div>
             <div className="text-muted-foreground mt-1">{syncStatus.message}</div>
