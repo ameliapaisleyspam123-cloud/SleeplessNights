@@ -433,7 +433,7 @@ export default function CampaignLobby() {
                 {accountMode === "create" ? (
                   <div className="themed-notice rounded-sm border p-4 text-sm">
                     <p className="font-semibold">Create your account with Google</p>
-                    <p className="mt-1">Choose Continue with Google and use the email your DM added to the campaign. Once signed in, you can set a site password for future visits.</p>
+                    <p className="mt-1">Select Continue with Google to create your account. Once created, please add a password for future use. Please avoid using any important password.</p>
                   </div>
                 ) : (
                   <form onSubmit={handleAccountSubmit} className="space-y-4">
