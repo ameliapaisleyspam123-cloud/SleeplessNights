@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { appClient, isGlobalAdminEmail } from "@/api/appClient";
+import { appClient } from "@/api/appClient";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -66,6 +66,12 @@ export default function CampaignLobby() {
   const navigate = useNavigate();
   const [user, setUser] = useState(null);
   const [campaigns, setCampaigns] = useState([]);
+  const [yourCampaigns, setYourCampaigns] = useState([]);
+  const [openingCampaign, setOpeningCampaign] = useState(false);
+  const [settingPassword, setSettingPassword] = useState(false);
+  const [newAccountPassword, setNewAccountPassword] = useState("");
+  const [repeatAccountPassword, setRepeatAccountPassword] = useState("");
+  const [savingAccountPassword, setSavingAccountPassword] = useState(false);
   const [mode, setMode] = useState("join");
   const [accountMode, setAccountMode] = useState("create");
   const [campaignName, setCampaignName] = useState("Sleepless Nights");
@@ -88,6 +94,15 @@ export default function CampaignLobby() {
     setSyncStatus(appClient.system.getSyncStatus());
     setUser(me);
     setCampaigns(allCampaigns);
+    if (me) {
+      try {
+        setYourCampaigns(await appClient.auth.listCampaignChoices());
+      } catch (error) {
+        setMessage(error.message || "Unable to load your campaign list.");
+      }
+    } else {
+      setYourCampaigns([]);
+    }
     if (me && !recoveryRequested) {
       setEmail(me.email || "");
       setDisplayName(me.display_name || me.full_name || "Player");
@@ -135,13 +150,6 @@ export default function CampaignLobby() {
       });
   }, []);
 
-  const activeEmail = user?.email || "";
-  const isGlobalAdmin = isGlobalAdminEmail(activeEmail);
-  const yourCampaigns = useMemo(() => {
-    if (!activeEmail) return [];
-    if (isGlobalAdmin) return campaigns;
-    return campaigns.filter((campaign) => campaign.dm_email === activeEmail || campaign.player_emails?.includes(activeEmail) || campaign.id === user?.campaign_id);
-  }, [activeEmail, campaigns, user, isGlobalAdmin]);
   const joinPreviewCampaign = useMemo(() => {
     const code = joinCode.trim().toUpperCase();
     if (!code) return null;
@@ -244,25 +252,39 @@ export default function CampaignLobby() {
     }
   };
 
-  const enterCampaign = async (campaign, role) => {
-    const login = loginDetails();
-    if (!login.email) {
-      setMessage("Create or sign in to an account first.");
+  const saveAccountPassword = async (event) => {
+    event.preventDefault();
+    setMessage("");
+    if (newAccountPassword !== repeatAccountPassword) {
+      setMessage("Passwords need to match.");
       return;
     }
-    await appClient.auth.switchCampaign({
-      ...login,
-      campaign_id: campaign.id,
-      campaign_role: role,
-      role: role === "dm" ? "admin" : "user",
-    });
-    await load();
-    navigate("/");
+    setSavingAccountPassword(true);
+    try {
+      await appClient.auth.setAccountPassword(user.email, newAccountPassword);
+      setNewAccountPassword("");
+      setRepeatAccountPassword("");
+      setSettingPassword(false);
+      setMessage("Password saved. You can now sign in with your email and this password.");
+    } catch (error) {
+      setMessage(error.message || "Unable to set the account password.");
+    } finally {
+      setSavingAccountPassword(false);
+    }
   };
 
-  const enterKnownCampaign = (campaign) => {
-    const role = isGlobalAdmin || campaign.dm_email === activeEmail ? "dm" : "player";
-    enterCampaign(campaign, role);
+  const enterCampaign = async (campaign) => {
+    if (openingCampaign) return;
+    setOpeningCampaign(true);
+    setMessage("");
+    try {
+      await appClient.auth.switchCampaign(campaign.id);
+      navigate("/");
+    } catch (error) {
+      setMessage(error.message || "Unable to open that campaign.");
+    } finally {
+      setOpeningCampaign(false);
+    }
   };
 
   const createCampaign = async () => {
@@ -282,7 +304,7 @@ export default function CampaignLobby() {
       active: true,
       reputation: defaultReputation,
     });
-    await enterCampaign(campaign, "dm");
+    await enterCampaign(campaign);
   };
 
   const joinCampaign = async () => {
@@ -314,7 +336,7 @@ export default function CampaignLobby() {
       await appClient.entities.Campaign.update(campaign.id, { player_emails: playerEmails });
     }
 
-    await enterCampaign(campaign, role);
+    await enterCampaign(campaign);
   };
 
   const regenerateCodes = () => {
@@ -389,14 +411,39 @@ export default function CampaignLobby() {
                 <Button className="w-full" type="button" variant="outline" onClick={() => setAccountMode("sign-in")}>Back to Sign In</Button>
               </form>
             ) : user ? (
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="min-w-0">
-                  <div className="text-lg font-semibold text-foreground truncate">{user.display_name || user.full_name || "Adventurer"}</div>
-                  <div className="text-sm text-muted-foreground truncate">{user.email}</div>
+              <div className="space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="min-w-0">
+                    <div className="text-lg font-semibold text-foreground truncate">{user.display_name || user.full_name || "Adventurer"}</div>
+                    <div className="text-sm text-muted-foreground truncate">{user.email}</div>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Button variant="outline" onClick={() => {
+                      setNewAccountPassword("");
+                      setRepeatAccountPassword("");
+                      setSettingPassword(!settingPassword);
+                    }} disabled={savingAccountPassword}>
+                      {settingPassword ? "Cancel" : "Set a password"}
+                    </Button>
+                    <Button variant="outline" onClick={() => appClient.auth.logout()} disabled={savingAccountPassword}>
+                      Sign Out
+                    </Button>
+                  </div>
                 </div>
-                <Button variant="outline" onClick={() => appClient.auth.logout()} className="shrink-0">
-                  Sign Out
-                </Button>
+                {settingPassword && (
+                  <form onSubmit={saveAccountPassword} className="space-y-3 border-t border-border pt-4">
+                    <p className="text-sm text-muted-foreground">Use this password with your campaign email on future visits.</p>
+                    <label className="block space-y-1 text-sm">
+                      <span>New password</span>
+                      <Input type="password" autoComplete="new-password" minLength={8} required value={newAccountPassword} onChange={(event) => setNewAccountPassword(event.target.value)} />
+                    </label>
+                    <label className="block space-y-1 text-sm">
+                      <span>Confirm new password</span>
+                      <Input type="password" autoComplete="new-password" minLength={8} required value={repeatAccountPassword} onChange={(event) => setRepeatAccountPassword(event.target.value)} />
+                    </label>
+                    <Button type="submit" disabled={savingAccountPassword}>{savingAccountPassword ? "Saving…" : "Save password"}</Button>
+                  </form>
+                )}
               </div>
             ) : (
               <form onSubmit={createAccount} className="space-y-4">
@@ -465,9 +512,9 @@ export default function CampaignLobby() {
               <div className="border border-border bg-card/70 rounded-sm p-4 text-sm text-muted-foreground">No campaigns yet. Create one or enter a code below.</div>
             )}
             {yourCampaigns.map((campaign) => {
-              const role = isGlobalAdmin ? "Admin" : campaign.dm_email === activeEmail ? "Dungeon Master" : "Player";
+              const role = campaign.access_role === "admin" ? "Admin" : campaign.access_role === "dm" ? "Dungeon Master" : "Player";
               return (
-                <button key={campaign.id} onClick={() => enterKnownCampaign(campaign)} className="w-full border border-border bg-card/70 hover:border-accent/60 hover:bg-secondary/70 rounded-sm p-4 text-left transition-colors flex items-center gap-4">
+                <button key={campaign.id} type="button" onClick={() => enterCampaign(campaign)} disabled={openingCampaign} className="w-full border border-border bg-card/70 hover:border-accent/60 hover:bg-secondary/70 rounded-sm p-4 text-left transition-colors flex items-center gap-4 disabled:opacity-70">
                   <div className="min-w-0 flex-1">
                     <div className="text-lg font-semibold text-foreground leading-snug">{campaign.name}</div>
                     <div className="text-sm text-muted-foreground mt-0.5">{role}</div>

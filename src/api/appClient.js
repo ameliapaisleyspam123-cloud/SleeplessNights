@@ -838,34 +838,34 @@ export const appClient = {
       const user = await this.me();
       return entities.User.update(user.id, patch);
     },
-    async switchCampaign({ email, display_name, campaign_id, campaign_role, role }) {
-      const store = await readStoreAsync();
-      const cleanEmail = normalizeEmail(email);
-      let user = findUserByEmail(store, cleanEmail);
-      if (!user) {
-        user = {
-          id: stableUserId(cleanEmail),
-          email: cleanEmail,
-          display_name: display_name || cleanEmail,
-          full_name: display_name || cleanEmail,
-          role: isGlobalAdminEmail(cleanEmail) ? "admin" : "user",
-          campaign_role: "",
-          created_date: now(),
-          updated_date: now(),
-        };
-        store.User.push(user);
-        writeStore(store);
+    async listCampaignChoices() {
+      if (!supabase) return [];
+      const { data, error } = await supabase.rpc("get_my_campaign_choices");
+      if (error) throw error;
+      return data || [];
+    },
+    async switchCampaign(campaignId) {
+      if (!supabase) throw new Error("Shared campaigns are unavailable in this build.");
+      const { data, error } = await supabase.rpc("switch_my_campaign", { p_campaign_id: campaignId });
+      if (error) throw error;
+      invalidateRemoteCache();
+      if (data?.campaign_id !== campaignId) throw new Error("The selected campaign did not open. Please try again.");
+      return data;
+    },
+    async setAccountPassword(email, password) {
+      if (!supabase) throw new Error("Secure authentication is not configured for this build");
+      const { data, error } = await supabase.auth.getUser();
+      if (error || !data?.user?.email_confirmed_at || normalizeEmail(data.user.email) !== normalizeEmail(email)) {
+        throw new Error("Sign in with Google using your campaign email before setting a password.");
       }
-      const updated = await entities.User.update(user.id, {
-        display_name: display_name || user.display_name,
-        full_name: display_name || user.full_name,
-        campaign_id,
-        campaign_role: isGlobalAdminEmail(cleanEmail) ? "dm" : campaign_role,
-        role: isGlobalAdminEmail(cleanEmail) ? "admin" : role,
-        last_seen_at: "",
-      });
-      saveUserSession(updated.email, Boolean(localStorage.getItem(SESSION_KEY)));
-      return updated;
+      try {
+        await this.updatePassword(password);
+      } catch (error) {
+        if (error.code === "reauthentication_needed") {
+          throw new Error("Sign out, sign back in with Google, then set your password again.");
+        }
+        throw error;
+      }
     },
     async logout() {
       try {
