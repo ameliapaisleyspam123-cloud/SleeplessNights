@@ -104,13 +104,13 @@ declare
   me jsonb;
   existing jsonb;
   clean_record jsonb := coalesce(p_record, '{}'::jsonb) - 'password';
-  record_id text := clean_record->>'id';
+  target_record_id text := clean_record->>'id';
   my_campaign text;
   is_admin boolean;
   is_dm boolean;
   allowed boolean := false;
 begin
-  if auth_email = '' or record_id is null or record_id = '' then
+  if auth_email = '' or target_record_id is null or target_record_id = '' then
     raise exception 'Authentication and a record id are required';
   end if;
 
@@ -129,7 +129,7 @@ begin
 
   select records.data - 'password' into existing
   from public.app_records as records
-  where records.entity = p_entity and records.record_id = record_id
+  where records.entity = p_entity and records.record_id = target_record_id
   limit 1;
 
   if p_entity = 'PlayerNote' then
@@ -140,7 +140,7 @@ begin
     allowed := true;
   elsif is_dm then
     allowed :=
-      (p_entity = 'Campaign' and record_id = my_campaign)
+      (p_entity = 'Campaign' and target_record_id = my_campaign)
       or (p_entity = 'User' and coalesce(existing->>'campaign_id', clean_record->>'campaign_id') = my_campaign)
       or (p_entity = 'Broadcast' and coalesce(clean_record->>'campaign_id', '') in ('', my_campaign))
       or clean_record->>'campaign_id' = my_campaign;
@@ -182,9 +182,9 @@ begin
 
   insert into public.app_records (id, entity, record_id, data, created_date, updated_date)
   values (
-    p_entity || ':' || record_id,
+    p_entity || ':' || target_record_id,
     p_entity,
-    record_id,
+    target_record_id,
     clean_record,
     coalesce((clean_record->>'created_date')::timestamptz, now()),
     now()
