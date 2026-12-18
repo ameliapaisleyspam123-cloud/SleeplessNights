@@ -852,6 +852,12 @@ export const appClient = {
       if (data?.campaign_id !== campaignId) throw new Error("The selected campaign did not open. Please try again.");
       return data;
     },
+    async hasAccountPassword() {
+      if (!supabase) throw new Error("Secure authentication is not configured for this build");
+      const { data, error } = await supabase.rpc("has_my_account_password");
+      if (error) throw error;
+      return data === true;
+    },
     async setAccountPassword(email, password) {
       if (!supabase) throw new Error("Secure authentication is not configured for this build");
       const { data, error } = await supabase.auth.getUser();

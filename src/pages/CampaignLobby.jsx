@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { ArrowRight, Check, Copy, Dices, LogIn, RefreshCw, Shield, Swords, UserPlus } from "lucide-react";
+import { ArrowRight, Check, Copy, Dices, LogIn, RefreshCw, Shield, Swords } from "lucide-react";
 import { defaultReputation } from "@/lib/reputation";
 
 const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -69,6 +69,7 @@ export default function CampaignLobby() {
   const [yourCampaigns, setYourCampaigns] = useState([]);
   const [openingCampaign, setOpeningCampaign] = useState(false);
   const [settingPassword, setSettingPassword] = useState(false);
+  const [hasPassword, setHasPassword] = useState(null);
   const [newAccountPassword, setNewAccountPassword] = useState("");
   const [repeatAccountPassword, setRepeatAccountPassword] = useState("");
   const [savingAccountPassword, setSavingAccountPassword] = useState(false);
@@ -95,13 +96,19 @@ export default function CampaignLobby() {
     setUser(me);
     setCampaigns(allCampaigns);
     if (me) {
-      try {
-        setYourCampaigns(await appClient.auth.listCampaignChoices());
-      } catch (error) {
-        setMessage(error.message || "Unable to load your campaign list.");
+      const [choices, passwordStatus] = await Promise.allSettled([
+        appClient.auth.listCampaignChoices(),
+        appClient.auth.hasAccountPassword(),
+      ]);
+      if (choices.status === "fulfilled") {
+        setYourCampaigns(choices.value);
+      } else {
+        setMessage(choices.reason?.message || "Unable to load your campaign list.");
       }
+      setHasPassword(passwordStatus.status === "fulfilled" ? passwordStatus.value : null);
     } else {
       setYourCampaigns([]);
+      setHasPassword(null);
     }
     if (me && !recoveryRequested) {
       setEmail(me.email || "");
@@ -173,22 +180,7 @@ export default function CampaignLobby() {
     }
 
     try {
-      const nextUser =
-        accountMode === "create"
-          ? await appClient.auth.createAccount({
-              email: cleanEmail,
-              password,
-              full_name: cleanName,
-              display_name: cleanName,
-              keepSignedIn,
-            })
-          : await appClient.auth.login({
-              email: cleanEmail,
-              password,
-              full_name: cleanName,
-              display_name: cleanName,
-              keepSignedIn,
-            });
+      const nextUser = await appClient.auth.login({ email: cleanEmail, password, keepSignedIn });
 
       setUser(nextUser);
       setDisplayName(nextUser.display_name || nextUser.full_name || cleanName);
@@ -199,15 +191,6 @@ export default function CampaignLobby() {
     } catch (error) {
       setMessage(error.message || "Something went wrong with your account.");
     }
-  };
-
-  const createAccount = async (event) => {
-    if (accountMode === "create" && password !== confirmPassword) {
-      event.preventDefault();
-      setMessage("Passwords need to match.");
-      return;
-    }
-    await handleAccountSubmit(event);
   };
 
   const requestPasswordReset = async (event) => {
@@ -262,6 +245,7 @@ export default function CampaignLobby() {
     setSavingAccountPassword(true);
     try {
       await appClient.auth.setAccountPassword(user.email, newAccountPassword);
+      setHasPassword(true);
       setNewAccountPassword("");
       setRepeatAccountPassword("");
       setSettingPassword(false);
@@ -355,25 +339,6 @@ export default function CampaignLobby() {
           <p className="text-muted-foreground text-lg mt-2">Your D&D campaign hub</p>
         </header>
 
-        {!user && accountMode !== "reset" && (
-          <div className="themed-notice mb-6 rounded-sm border p-4">
-            <div className="flex items-start gap-3">
-              <Shield className="mt-0.5 h-5 w-5 shrink-0 text-accent" />
-              <div className="min-w-0 flex-1">
-                <div className="font-semibold">Use the email already on your campaign</div>
-                <p className="mt-1 text-sm leading-relaxed">
-                  To access an existing campaign with Google, choose the account that matches your campaign email.
-                </p>
-                <div className="mt-3 flex flex-wrap gap-3 text-sm">
-                  <button type="button" onClick={() => setAccountMode("forgot")} className="font-semibold text-accent hover:text-foreground">
-                    Reset password
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
         {syncStatus && !syncStatus.connected && !syncStatus.requiresSignIn && (
           <div className="themed-notice themed-notice--danger mb-6 rounded-sm border p-3 text-sm" role="status">
             <div className="font-semibold">Shared storage is offline</div>
@@ -423,7 +388,7 @@ export default function CampaignLobby() {
                       setRepeatAccountPassword("");
                       setSettingPassword(!settingPassword);
                     }} disabled={savingAccountPassword}>
-                      {settingPassword ? "Cancel" : "Set a password"}
+                      {settingPassword ? "Cancel" : hasPassword === true ? "Reset your password" : hasPassword === false ? "Set a password" : "Manage password"}
                     </Button>
                     <Button variant="outline" onClick={() => appClient.auth.logout()} disabled={savingAccountPassword}>
                       Sign Out
@@ -446,7 +411,7 @@ export default function CampaignLobby() {
                 )}
               </div>
             ) : (
-              <form onSubmit={createAccount} className="space-y-4">
+              <div className="space-y-4">
                 <Button
                   type="button"
                   variant="outline"
@@ -458,47 +423,43 @@ export default function CampaignLobby() {
                 </Button>
                 <div className="grid grid-cols-2 border border-border rounded-sm overflow-hidden">
                   <button type="button" onClick={() => setAccountMode("create")} className={`h-11 text-sm font-semibold transition-colors ${accountMode === "create" ? "bg-primary text-primary-foreground" : "bg-background/35 text-muted-foreground hover:text-foreground"}`}>
-                    Create
+                    Create Account
                   </button>
                   <button type="button" onClick={() => setAccountMode("sign-in")} className={`h-11 text-sm font-semibold transition-colors ${accountMode === "sign-in" ? "bg-primary text-primary-foreground" : "bg-background/35 text-muted-foreground hover:text-foreground"}`}>
                     Sign In
                   </button>
                 </div>
 
-                <Field label="Display Name">
-                  <Input value={displayName} onChange={(event) => setDisplayName(event.target.value)} placeholder="Amelia" />
-                </Field>
-                <Field label="Email">
-                  <Input value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" />
-                </Field>
-                <Field label="Password">
-                  <Input type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Choose a password" />
-                </Field>
-                {accountMode === "create" && (
-                  <Field label="Confirm Password">
-                    <Input type="password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} placeholder="Confirm your password" />
-                  </Field>
+                {accountMode === "create" ? (
+                  <div className="themed-notice rounded-sm border p-4 text-sm">
+                    <p className="font-semibold">Create your account with Google</p>
+                    <p className="mt-1">Choose Continue with Google and use the email your DM added to the campaign. Once signed in, you can set a site password for future visits.</p>
+                  </div>
+                ) : (
+                  <form onSubmit={handleAccountSubmit} className="space-y-4">
+                    <Field label="Email">
+                      <Input type="email" autoComplete="username" required value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" />
+                    </Field>
+                    <Field label="Password">
+                      <Input type="password" autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} />
+                    </Field>
+                    <button
+                      type="button"
+                      onClick={() => setKeepSignedIn((value) => !value)}
+                      className={`w-full h-11 rounded-sm border flex items-center justify-center gap-2 text-sm font-semibold transition-colors ${
+                        keepSignedIn ? "border-accent bg-accent/10 text-accent" : "border-border bg-background/35 text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      <Check className={`w-4 h-4 ${keepSignedIn ? "opacity-100" : "opacity-30"}`} />
+                      Keep me signed in
+                    </button>
+                    <Button className="w-full h-12 text-base" type="submit"><LogIn className="w-5 h-5" /> Sign In</Button>
+                    <button type="button" onClick={() => setAccountMode("forgot")} className="w-full text-sm text-accent hover:text-foreground">
+                      Forgot your password?
+                    </button>
+                  </form>
                 )}
-                <button
-                  type="button"
-                  onClick={() => setKeepSignedIn((value) => !value)}
-                  className={`w-full h-11 rounded-sm border flex items-center justify-center gap-2 text-sm font-semibold transition-colors ${
-                    keepSignedIn ? "border-accent bg-accent/10 text-accent" : "border-border bg-background/35 text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  <Check className={`w-4 h-4 ${keepSignedIn ? "opacity-100" : "opacity-30"}`} />
-                  Keep me signed in
-                </button>
-                <Button className="w-full h-12 text-base" type="submit">
-                  {accountMode === "create" ? <UserPlus className="w-5 h-5" /> : <LogIn className="w-5 h-5" />}
-                  {accountMode === "create" ? "Create Account" : "Sign In"}
-                </Button>
-                {accountMode === "sign-in" && (
-                  <button type="button" onClick={() => setAccountMode("forgot")} className="w-full text-sm text-accent hover:text-foreground">
-                    Forgot your password?
-                  </button>
-                )}
-              </form>
+              </div>
             )}
           </div>
           {message && <div className="themed-notice mt-4 rounded-sm border p-3 text-sm" role="status">{message}</div>}
