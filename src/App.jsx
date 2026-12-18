@@ -16,7 +16,7 @@ import InitiativePopout from "@/pages/InitiativePopout";
 import DicePopout from "@/pages/DicePopout";
 import PageNotFound from "@/lib/PageNotFound";
 
-function AppRoutes() {
+export default function App() {
   return (
     <Routes>
       <Route path="/campaign" element={<CampaignLobby />} />
@@ -37,22 +37,5 @@ function AppRoutes() {
       <Route path="/home" element={<Navigate to="/" replace />} />
       <Route path="*" element={<PageNotFound />} />
     </Routes>
-  );
-}
-
-export default function App() {
-  return (
-    <div className="flex h-dvh flex-col">
-      <section
-        aria-label="Website status"
-        className="themed-notice shrink-0 border-b px-4 py-2 text-center text-sm"
-      >
-        <p className="font-semibold">Google sign-in is available</p>
-        <p>Sign-up and password-reset emails are temporarily unavailable. Use Google with your existing campaign email.</p>
-      </section>
-      <div className="relative min-h-0 flex-1 overflow-auto [transform:translateZ(0)] [&>.h-screen]:h-full [&>.min-h-screen]:min-h-full [&_aside.h-screen]:h-full">
-        <AppRoutes />
-      </div>
-    </div>
   );
 }
